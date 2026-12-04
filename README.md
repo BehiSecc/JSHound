@@ -29,6 +29,7 @@ JSHound reads JavaScript or HTML (inline scripts included) from:
 | `--overview` | Describe each file's type, features, and behavior |
 | `--verbose` | With `--overview`, add evidence, structure, and call flow |
 | `-u URL` | Analyze an HTTP(S) URL; repeatable |
+| `-k`, `--insecure` | Skip TLS certificate verification; for self-signed or IP-address certificates |
 | `-p` | Include parameters |
 | `--wordlist` | Include a wordlist built from routes, RPC methods, and parameters |
 | `-s TARGET`, `--sourcemap TARGET` | Extract sources from a JavaScript file or map into `--output DIR` |
@@ -42,6 +43,15 @@ JSHound reads JavaScript or HTML (inline scripts included) from:
 
 Flags may come before or after the inputs. If an input cannot be read,
 JSHound reports it, analyzes the rest, and exits with status 1.
+
+A target such as a local development server or a bare IP address may present
+a certificate that cannot be verified. JSHound reports the failure and names
+`--insecure` (or `-k`), which accepts the certificate without verification.
+Use it only against hosts you trust:
+
+```bash
+jshound -k -u https://127.0.0.1/assets/all.js
+```
 
 `--overview` ignores the scan-only flags (`-p`, `--wordlist`, and the
 Kingfisher flags). In JSON overview output, each file's summary is under

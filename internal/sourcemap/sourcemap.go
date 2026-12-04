@@ -54,6 +54,8 @@ type CheckerOptions struct {
 	MaxBytes  int64
 	Timeout   time.Duration
 	UserAgent string
+	// Insecure skips TLS certificate verification; see input.Options.
+	Insecure bool
 	// PublicOnly refuses map URLs on non-public addresses; see input.Options.
 	PublicOnly bool
 }
@@ -64,7 +66,7 @@ type Checker struct {
 
 func NewChecker(opts CheckerOptions) *Checker {
 	return &Checker{fetcher: input.NewFetcher(input.Options{
-		MaxBytes: opts.MaxBytes, Timeout: opts.Timeout, UserAgent: opts.UserAgent, PublicOnly: opts.PublicOnly,
+		MaxBytes: opts.MaxBytes, Timeout: opts.Timeout, UserAgent: opts.UserAgent, Insecure: opts.Insecure, PublicOnly: opts.PublicOnly,
 	})}
 }
 

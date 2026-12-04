@@ -3,6 +3,8 @@ package input
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -34,6 +36,10 @@ type Options struct {
 	Timeout   time.Duration
 	UserAgent string
 	Client    *http.Client
+	// Insecure skips TLS certificate verification. It is for targets that
+	// serve a self-signed certificate or one that does not name the host,
+	// such as a bare IP address.
+	Insecure bool
 	// PublicOnly refuses hosts, and redirects to hosts, that resolve to a
 	// non-public address. It is for URLs taken from analyzed content.
 	PublicOnly bool
@@ -71,7 +77,7 @@ func NewFetcher(opts Options) *Fetcher {
 	}
 	client := opts.Client
 	if client == nil {
-		client = &http.Client{Timeout: timeout}
+		client = &http.Client{Timeout: timeout, Transport: newTransport(opts.Insecure)}
 		if opts.PublicOnly {
 			client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 10 {
@@ -80,6 +86,8 @@ func NewFetcher(opts Options) *Fetcher {
 				return checkPublic(req.Context(), req.URL.Hostname())
 			}
 		}
+	} else if opts.Insecure {
+		client = insecureClient(client)
 	}
 	userAgent := opts.UserAgent
 	if userAgent == "" {
@@ -89,6 +97,51 @@ func NewFetcher(opts Options) *Fetcher {
 }
 
 func (f *Fetcher) MaxBytes() int64 { return f.maxBytes }
+
+// newTransport returns the transport for a fetcher-owned client. Skipping
+// verification is opt-in: the default transport keeps standard TLS checks.
+func newTransport(insecure bool) http.RoundTripper {
+	if !insecure {
+		return http.DefaultTransport
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	return transport
+}
+
+// insecureClient returns a copy of client whose transport skips TLS
+// certificate verification. The caller's client is never modified.
+func insecureClient(client *http.Client) *http.Client {
+	clone := *client
+	transport := clone.Transport
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
+	base, ok := transport.(*http.Transport)
+	if !ok {
+		return &clone
+	}
+	base = base.Clone()
+	if base.TLSClientConfig == nil {
+		base.TLSClientConfig = &tls.Config{}
+	} else {
+		base.TLSClientConfig = base.TLSClientConfig.Clone()
+	}
+	base.TLSClientConfig.InsecureSkipVerify = true
+	clone.Transport = base
+	return &clone
+}
+
+// IsCertificateError reports whether err is a TLS certificate verification
+// failure, which Options.Insecure can bypass.
+func IsCertificateError(err error) bool {
+	var verifyErr *tls.CertificateVerificationError
+	if errors.As(err, &verifyErr) {
+		return true
+	}
+	var rootsErr x509.SystemRootsError
+	return errors.As(err, &rootsErr)
+}
 
 // Fetch retrieves an HTTP(S) URL. Non-2xx responses are returned as errors.
 func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (Source, error) {

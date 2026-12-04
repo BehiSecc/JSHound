@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -580,5 +582,33 @@ func TestOverviewOfADirectoryRollsUpTheApplication(t *testing.T) {
 	entry := filepath.Join(big, "entry.js")
 	if one := run("--overview", "--format", "json", entry); strings.Contains(one, `"overall"`) || !strings.Contains(run("--overview", entry), "\n## "+entry+"\n") {
 		t.Errorf("single-file output changed:\n%s", one)
+	}
+}
+
+func TestRunInsecureAcceptsSelfSignedCertificate(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`fetch("/api/orders")`))
+	}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.StartTLS()
+	defer server.Close()
+	url := server.URL + "/app.js"
+
+	// A self-signed certificate fails verification by default, and the error
+	// names the flag that accepts it.
+	var stdout, stderr bytes.Buffer
+	code := Run(context.Background(), []string{"-u", url}, Config{Version: "test", Stdout: &stdout, Stderr: &stderr})
+	if code != 2 || !strings.Contains(stderr.String(), "--insecure") {
+		t.Fatalf("without --insecure: exit %d, stderr = %q", code, stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Run(context.Background(), []string{"-k", "-u", url, "--format", "json"}, Config{Version: "test", Stdout: &stdout, Stderr: &stderr})
+	if code != 0 {
+		t.Fatalf("with -k: exit %d, stderr = %q", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "/api/orders") {
+		t.Fatalf("findings lack endpoint: %s", stdout.String())
 	}
 }

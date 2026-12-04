@@ -36,6 +36,7 @@ type options struct {
 	format          string
 	maxBytesMB      int64
 	timeout         time.Duration
+	insecure        bool
 	kingfisher      string
 	overview        bool
 	verbose         bool
@@ -71,6 +72,8 @@ func Run(ctx context.Context, args []string, cfg Config) int {
 	flags.StringVar(&opts.format, "format", "text", "output format: text, json, or jsonl")
 	flags.Int64Var(&opts.maxBytesMB, "max-size", 32, "maximum input or source-map size in MiB")
 	flags.DurationVar(&opts.timeout, "timeout", 15*time.Second, "HTTP request and Kingfisher startup timeout")
+	flags.BoolVar(&opts.insecure, "insecure", false, "skip TLS certificate verification")
+	flags.BoolVar(&opts.insecure, "k", false, "skip TLS certificate verification")
 	flags.StringVar(&opts.kingfisher, "kingfisher", "", "path to Kingfisher executable")
 	flags.BoolVar(&opts.overview, "overview", false, "describe what each JavaScript file is and what it does")
 	flags.BoolVar(&opts.verbose, "verbose", false, "with --overview, add structure, entry paths, and call flow")
@@ -132,7 +135,7 @@ func Run(ctx context.Context, args []string, cfg Config) int {
 		fmt.Fprintf(cfg.Stderr, "jshound: %v\n", expandErr)
 	}
 	values = append(values, opts.urls...)
-	fetcher := inputpkg.NewFetcher(inputpkg.Options{MaxBytes: opts.maxBytesMB << 20, Timeout: opts.timeout})
+	fetcher := inputpkg.NewFetcher(inputpkg.Options{MaxBytes: opts.maxBytesMB << 20, Timeout: opts.timeout, Insecure: opts.insecure})
 	if len(inputs) == 0 && len(opts.urls) == 0 {
 		values = []string{"-"}
 	}
@@ -153,6 +156,7 @@ func Run(ctx context.Context, args []string, cfg Config) int {
 	overviewSources := make([]overview.Source, 0, len(values))
 	localSecretPaths := make([]string, 0, len(values))
 	loaded := 0
+	hintedInsecure := false
 	for _, value := range values {
 		var source inputpkg.Source
 		var loadErr error
@@ -163,6 +167,10 @@ func Run(ctx context.Context, args []string, cfg Config) int {
 		}
 		if loadErr != nil {
 			fmt.Fprintf(cfg.Stderr, "jshound: %v\n", loadErr)
+			if !opts.insecure && !hintedInsecure && inputpkg.IsCertificateError(loadErr) {
+				fmt.Fprintln(cfg.Stderr, "jshound: TLS certificate verification failed; rerun with --insecure to accept the target's certificate")
+				hintedInsecure = true
+			}
 			failed++
 			continue
 		}
@@ -297,10 +305,13 @@ func runSourceMapMode(ctx context.Context, opts options, cfg Config) int {
 		fmt.Fprintln(cfg.Stderr, "jshound: -s/--sourcemap accepts its URL directly; do not use -u")
 		return 2
 	}
-	fetcher := inputpkg.NewFetcher(inputpkg.Options{MaxBytes: opts.maxBytesMB << 20, Timeout: opts.timeout})
+	fetcher := inputpkg.NewFetcher(inputpkg.Options{MaxBytes: opts.maxBytesMB << 20, Timeout: opts.timeout, Insecure: opts.insecure})
 	source, err := fetcher.Load(ctx, opts.sourceMapTarget)
 	if err != nil {
 		fmt.Fprintf(cfg.Stderr, "jshound: %v\n", err)
+		if !opts.insecure && inputpkg.IsCertificateError(err) {
+			fmt.Fprintln(cfg.Stderr, "jshound: TLS certificate verification failed; rerun with --insecure to accept the target's certificate")
+		}
 		return 2
 	}
 	// Extraction is an explicit request for this target's map, so the map is
@@ -363,7 +374,7 @@ type mapCheckers struct {
 }
 
 func newMapCheckers(opts options) mapCheckers {
-	limits := sourcemap.CheckerOptions{MaxBytes: opts.maxBytesMB << 20, Timeout: opts.timeout}
+	limits := sourcemap.CheckerOptions{MaxBytes: opts.maxBytesMB << 20, Timeout: opts.timeout, Insecure: opts.insecure}
 	public := limits
 	public.PublicOnly = true
 	return mapCheckers{any: sourcemap.NewChecker(limits), public: sourcemap.NewChecker(public)}
